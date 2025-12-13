@@ -1,35 +1,45 @@
 use anyhow::Context;
 use axum::extract::State;
 use axum::routing::{get, post};
-use axum::{Json, Router};
-use serde::Deserialize;
+use axum::{debug_handler, Json, Router};
+use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgPoolOptions;
-use sqlx::PgPool;
+use sqlx::{FromRow, PgPool};
 use tokio::net::TcpListener;
 
-#[derive(Deserialize, Debug)]
+mod error;
+
+use error::Error;
+
+#[derive(Deserialize, Serialize, Debug, FromRow)]
 struct NewForm {
-    name: String,
+    username: String,
     email: String,
-    links: String,
+    socials: String,
     message: String,
 }
 
-async fn get_form(State(ctx): State<PgPool>) -> String {
-    let user = sqlx::query!(
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+#[debug_handler]
+async fn get_form(State(ctx): State<PgPool>) -> Result<Json<Vec<NewForm>>> {
+    let user = sqlx::query_as!(
+        NewForm,
         r#"
-            SELECT *
+            SELECT username, email, socials, message
             FROM "user"
-        "#
+        "#,
     )
     .fetch_all(&ctx)
     .await
+    .context("panic in retrieving forms")
     .unwrap();
 
-    format!("{user:?}")
+    Ok(Json(user))
 }
 
-async fn create_form(State(ctx): State<PgPool>, Json(req): Json<NewForm>) -> String {
+#[debug_handler]
+async fn create_form(State(ctx): State<PgPool>, Json(req): Json<NewForm>) -> Result<Json<NewForm>> {
     let user_id = sqlx::query_scalar!(
         r#"
             INSERT INTO "user" (username, email, socials, message)
@@ -37,23 +47,21 @@ async fn create_form(State(ctx): State<PgPool>, Json(req): Json<NewForm>) -> Str
             RETURNING
                 user_id
         "#,
-        req.name,
+        req.username,
         req.email,
-        req.links,
+        req.socials,
         req.message,
     )
     .fetch_one(&ctx)
     .await
-    .unwrap();
+    .context("panic in inserting forms");
 
-    format!("{user_id:?}")
-
-    //Ok(Json(NewForm {
-    //    name: req.name,
-    //    email: req.email,
-    //    links: req.links,
-    //    message: req.message,
-    //}))
+    Ok(Json(NewForm {
+        username: req.username,
+        email: req.email,
+        socials: req.socials,
+        message: req.message,
+    }))
 }
 
 #[tokio::main]
